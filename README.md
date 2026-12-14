@@ -1,4 +1,3 @@
-
 <div align="center">
 
 <img src="./logo.png" alt="MeshLlama Logo" width="90">
@@ -17,13 +16,13 @@
 
 **No cellular network. No Wi-Fi. Just radio and AI.**
 
-[Features](#-features) •
-[Architecture](#-architecture) •
-[Installation](#-installation) •
-[Usage](#-usage) •
-[x402 Design](#x402-over-meshtastic--protocol-design-proposed) •
-[Bitcoin Design](#bitcoin-over-meshtastic--transaction-protocol-design-proposed) •
-[Roadmap](#-roadmap)
+[Features](#features) •
+[Architecture](#architecture) •
+[Installation](#installation) •
+[Usage](#usage) •
+[x402 Design](#x402-design) •
+[Bitcoin Design](#bitcoin-design) •
+[Roadmap](#roadmap)
 
 </div>
 
@@ -38,6 +37,8 @@ It enables users to interact with large language models, retrieve information an
 By connecting radio networks with local and remote AI models, MeshLlama creates an alternative information layer that can operate independently of traditional communication infrastructure.
 
 > Artificial intelligence should be accessible wherever radio waves can reach.
+
+<a id="features"></a>
 
 ## ⚡ Features
 
@@ -57,6 +58,8 @@ By connecting radio networks with local and remote AI models, MeshLlama creates 
 | ✉️ Direct messages | Return AI responses directly to the requesting node |
 | 📶 ACK requests | Request Meshtastic delivery acknowledgements |
 | 🖥️ USB connectivity | Communicate with Meshtastic devices through serial ports |
+
+<a id="architecture"></a>
 
 ## 🏗️ Architecture
 
@@ -89,6 +92,8 @@ Intermediate Meshtastic nodes can relay messages, extending communication beyond
 | Internet search | ❌ | ✅ |
 
 Local AI operation requires a configured local inference backend.
+
+<a id="installation"></a>
 
 ## 📥 Installation
 
@@ -133,6 +138,8 @@ python meshllama.py
 
 Your gateway is now ready to receive AI requests over the mesh network.
 
+<a id="usage"></a>
+
 ## 💬 Usage
 
 Send a direct message to the MeshLlama node using any compatible Meshtastic client.
@@ -157,15 +164,15 @@ USER > /search What is the weather in Sofia?
 
 MeshLlama retrieves relevant internet information, generates a compact response and returns it over the radio network.
 
-### Available commands
+### Commands (implementation status must be verified)
 
 | Command | Description |
 | :--- | :--- |
 | `Your question` | Generate an AI response |
 | `/search <query>` | Perform an internet-assisted AI search |
-| `/ping` | Check gateway availability |
-| `/status` | Request gateway status |
-| `/help` | Display available commands |
+| `/ping` | Planned gateway availability check |
+| `/status` | Planned gateway status check |
+| `/help` | Planned command listing |
 
 ## 📊 Technical specifications
 
@@ -228,7 +235,7 @@ Network performance depends on:
 
 Packet delivery is not guaranteed. Meshtastic acknowledgements do not guarantee successful delivery of an entire multi-packet response.
 
-Fully offline operation requires a powered gateway and a locally available AI model.
+Fully offline AI operation requires a powered gateway and a locally available AI model.
 
 AI-generated information may contain errors and should not replace professional advice or official emergency services.
 
@@ -264,7 +271,7 @@ sequenceDiagram
     U->>M: Signed payment authorization
     M->>G: Relay authorization
     G->>S: Request with payment authorization
-    S-->>G: Payment verification and service result
+    S-->>G: Service result and payment status
     G-->>M: Compact response
     M-->>U: Service result
 ```
@@ -272,6 +279,8 @@ sequenceDiagram
 Potential services include AI inference, translation, weather information, market data, blockchain queries, distributed computing and other low-bandwidth APIs.
 
 The gateway will translate compact radio requests into standard HTTP requests and relay payment requirements and service responses back to the user. Payment authorizations will use the assets and networks supported by the selected x402 provider. Bitcoin and Lightning integrations are separate planned payment mechanisms, not assumed native x402 capabilities.
+
+<a id="x402-design"></a>
 
 ### x402 over Meshtastic — Protocol Design (Proposed)
 
@@ -302,7 +311,7 @@ sequenceDiagram
     S-->>G: HTTP 402 + PAYMENT-REQUIRED
     G-->>M: QUOTE (payment requirements, expiry)
     M-->>C: Relay quote fragments
-    Note over C: Verify recipient, asset, amount and network; approve and sign locally
+    Note over C: Verify recipient, asset, amount and network, then approve and sign locally
     C->>M: PAYMENT (request_id, signed authorization)
     M->>G: Relay payment fragments
     G->>S: Retry HTTP request + PAYMENT-SIGNATURE
@@ -313,7 +322,7 @@ sequenceDiagram
     M-->>C: Service result and payment status
 ```
 
-The gateway handles standard x402 v2 HTTP headers. The radio client receives a losslessly encoded representation of the payment requirements needed to construct a valid authorization. The gateway reconstructs the provider-compatible payment payload; it must not change signed fields. Version-specific adapters may be added for other x402 versions.
+The gateway handles standard x402 v2 HTTP headers and preserves the exact resource and payment requirements. A failed or ambiguous paid request must not automatically trigger a new authorization. The radio client receives a losslessly encoded representation of the payment requirements needed to construct a valid authorization. The gateway reconstructs the provider-compatible payment payload; it must not change signed fields. Version-specific adapters may be added for other x402 versions.
 
 #### Radio message types
 
@@ -345,7 +354,7 @@ A proposed binary frame uses network byte order and fits within MeshLlama's exis
 | Payload | Up to 157 bytes |
 | Total | Up to 180 bytes |
 
-Payloads can use CBOR with optional compression and negotiated dictionaries. Signatures, nonces, addresses and payment requirements must be preserved exactly. Authentication tags and any additional envelope metadata consume part of the payload budget. Actual limits must be tested against Meshtastic firmware, encryption and routing overhead. Large requests require fragmentation, bounded reassembly, selective retransmission and rate limiting.
+Payloads can use CBOR with optional compression and negotiated dictionaries. Use a dedicated binary application port supported by both clients; do not send binary frames as ordinary text messages. Signatures, nonces, addresses and payment requirements must be preserved exactly. Authentication tags and any additional envelope metadata consume part of the payload budget. Actual limits must be tested against Meshtastic firmware, encryption and routing overhead. Large requests require fragmentation, bounded reassembly, selective retransmission and rate limiting.
 
 #### Example: paid AI inference
 
@@ -376,6 +385,8 @@ The client does not need IP connectivity. The gateway needs access to the remote
 
 Bitcoin and Lightning remain separate payment integrations unless an explicitly supported x402 scheme provides them. The initial proposed MVP targets an x402 exact-payment stablecoin scheme on a supported network, followed by service discovery, additional schemes and autonomous agent payments.
 
+<a id="bitcoin-design"></a>
+
 ### Bitcoin over Meshtastic — Transaction Protocol Design (Proposed)
 
 MeshLlama will act as a non-custodial Bitcoin transaction relay. A user without internet access can construct and sign a transaction locally, transmit its serialized bytes over Meshtastic, and receive broadcast and confirmation updates from a connected gateway.
@@ -390,14 +401,14 @@ sequenceDiagram
     participant B as Bitcoin Core
     W->>M: Request UTXOs and fee estimate
     M->>G: Relay query
-    G->>B: Query chain and mempool
+    G->>B: Query indexed UTXOs and estimate fees
     B-->>G: UTXOs and fee data
     G-->>M: Compact wallet data
     M-->>W: UTXOs and fee estimate
-    Note over W: Verify outputs, fees and sign locally
+    Note over W: Verify outputs and fees, then sign locally
     W->>M: Signed raw transaction fragments
     M->>G: Relay fragments
-    G->>B: testmempoolaccept / sendrawtransaction
+    G->>B: testmempoolaccept then sendrawtransaction
     B-->>G: Acceptance or rejection
     G-->>M: Transaction ID and status
     M-->>W: Broadcast receipt
@@ -410,10 +421,10 @@ sequenceDiagram
     M-->>W: Confirmation count
 ```
 
-1. The wallet obtains spendable UTXOs and fee estimates from its local cache or a gateway. Gateway-supplied data must be treated as untrusted unless independently verified.
+1. The wallet obtains candidate UTXOs and fee estimates from its local cache or a gateway. The gateway needs a wallet or address index for address-based queries; Bitcoin Core does not provide a general address index by default. Gateway-supplied data must be treated as untrusted unless independently verified.
 2. The wallet constructs the transaction, verifies recipient addresses, amounts, change and fees, and signs it locally. A PSBT may be used internally for hardware-wallet signing; only the finalized raw transaction needs to cross the radio network.
 3. MeshLlama fragments the signed transaction into compact binary packets, reassembles them at the gateway and checks integrity.
-4. The gateway validates the transaction against its Bitcoin Core node and broadcasts it using `sendrawtransaction` over a private RPC connection.
+4. The gateway validates the transaction against its Bitcoin Core node and broadcasts it using `sendrawtransaction` if validation succeeds over a private RPC connection.
 5. The gateway returns the transaction ID and broadcast status. Subsequent queries report confirmations and possible chain reorganizations.
 
 #### Radio message types
@@ -449,7 +460,7 @@ Use a transaction manifest containing the network identifier, total byte length 
 | :--- | :--- |
 | `QUEUED` | Stored for later broadcast; not settled |
 | `RECEIVED` | Complete transaction received by gateway |
-| `BROADCAST` | Accepted by the gateway's Bitcoin node or already known; not confirmed |
+| `BROADCAST` | Accepted into the gateway node’s mempool or already known as unconfirmed; peer propagation is not guaranteed |
 | `CONFIRMED` | Included in the active chain; report confirmation count |
 | `REJECTED` | Validation or mempool policy failure |
 | `UNKNOWN` | Current status cannot be established |
@@ -491,6 +502,8 @@ Lightning remains a separate future integration requiring its own channel, liqui
 | Deferred transaction relay | ❌ | Required eventually for settlement |
 
 A fully disconnected mesh can transport signed transactions and payment intents, but cannot independently guarantee blockchain settlement or access remote SaaS providers. These features are proposed and are not yet implemented.
+
+<a id="roadmap"></a>
 
 ## 🗺️ Roadmap
 
