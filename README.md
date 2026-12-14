@@ -21,6 +21,7 @@
 [Architecture](#-architecture) •
 [Installation](#-installation) •
 [Usage](#-usage) •
+[x402 Design](#x402-over-meshtastic--protocol-design-proposed) •
 [Roadmap](#-roadmap)
 
 </div>
@@ -270,6 +271,109 @@ sequenceDiagram
 Potential services include AI inference, translation, weather information, market data, blockchain queries, distributed computing and other low-bandwidth APIs.
 
 The gateway will translate compact radio requests into standard HTTP requests and relay payment requirements and service responses back to the user. Payment authorizations will use the assets and networks supported by the selected x402 provider. Bitcoin and Lightning integrations are separate planned payment mechanisms, not assumed native x402 capabilities.
+
+### x402 over Meshtastic — Protocol Design (Proposed)
+
+The proposed MeshLlama Radio Service Protocol (MRSP) transports compact service requests and payment authorizations over Meshtastic. It is an application-layer adapter, not a modification of Meshtastic or the x402 standard.
+
+#### Components
+
+| Component | Responsibility |
+| :--- | :--- |
+| Client / wallet | Discover services, approve spending, sign payment authorizations locally and reconstruct responses |
+| Meshtastic mesh | Relay compact binary application messages over LoRa |
+| MeshLlama gateway | Reassemble packets, translate service IDs into HTTP endpoints, proxy x402 challenges and return results |
+| x402 provider | Define payment requirements, verify payment and deliver the requested service |
+| Facilitator / blockchain | Verify and settle payments according to the provider's supported scheme and network |
+
+#### End-to-end payment flow
+
+```mermaid
+sequenceDiagram
+    participant C as Offline Client / Wallet
+    participant M as Meshtastic Mesh
+    participant G as MeshLlama Gateway
+    participant S as x402 SaaS
+    participant F as Facilitator / Blockchain
+    C->>M: REQUEST (request_id, service_id, arguments)
+    M->>G: Relay request fragments
+    G->>S: HTTPS request
+    S-->>G: HTTP 402 + PAYMENT-REQUIRED
+    G-->>M: QUOTE (payment requirements, expiry)
+    M-->>C: Relay quote fragments
+    Note over C: Verify recipient, asset, amount and network; approve and sign locally
+    C->>M: PAYMENT (request_id, signed authorization)
+    M->>G: Relay payment fragments
+    G->>S: Retry HTTP request + PAYMENT-SIGNATURE
+    S->>F: Verify / settle according to scheme
+    F-->>S: Settlement outcome
+    S-->>G: Service result + PAYMENT-RESPONSE when available
+    G-->>M: RESULT / RECEIPT fragments
+    M-->>C: Service result and payment status
+```
+
+The gateway handles standard x402 v2 HTTP headers. The radio client receives a losslessly encoded representation of the payment requirements needed to construct a valid authorization. The gateway reconstructs the provider-compatible payment payload; it must not change signed fields. Version-specific adapters may be added for other x402 versions.
+
+#### Radio message types
+
+| Type | Payload / purpose |
+| :--- | :--- |
+| DISCOVER | Request available services and supported payment schemes |
+| CATALOG | Service IDs, descriptions, supported networks and indicative prices |
+| REQUEST | Unique request ID, service ID and compact arguments |
+| QUOTE | Quote ID, exact payment requirements, request binding and expiry |
+| PAYMENT | Quote ID and scheme-specific signed payment authorization |
+| RESULT | Service output, application status and optional receipt reference |
+| RECEIPT | Payment status, settlement reference when available |
+| ACK / NACK | Confirm received fragments or request missing fragments |
+| STATUS | Recover the state of an existing request without initiating another payment |
+| ERROR | Invalid quote, expired authorization, unavailable service or other failure |
+
+#### Compact packet format
+
+A proposed binary frame uses network byte order and fits within MeshLlama's existing 180-byte application fragment target:
+
+| Field | Size |
+| :--- | ---: |
+| Protocol version | 1 byte |
+| Message type | 1 byte |
+| Request ID | 16 bytes |
+| Fragment index | 2 bytes |
+| Fragment count | 2 bytes |
+| Flags | 1 byte |
+| Payload | Up to 157 bytes |
+| Total | Up to 180 bytes |
+
+Payloads can use CBOR with optional compression and negotiated dictionaries. Signatures, nonces, addresses and payment requirements must be preserved exactly. Authentication tags and any additional envelope metadata consume part of the payload budget. Actual limits must be tested against Meshtastic firmware, encryption and routing overhead. Large requests require fragmentation, bounded reassembly, selective retransmission and rate limiting.
+
+#### Example: paid AI inference
+
+```text
+CLIENT  > /service ai.ask "Explain photosynthesis"
+GATEWAY < QUOTE: 0.001 USDC | Base | approval required
+CLIENT  > Approve and sign locally
+CLIENT  > PAYMENT: <signed authorization fragments>
+GATEWAY < RESULT: Plants convert light, water and CO2 into sugars and oxygen.
+GATEWAY < RECEIPT: settled | <transaction reference>
+```
+
+This is an illustrative client interface and price, not an implemented command or a live quote. A companion wallet application connected to a Meshtastic device via Bluetooth or USB would handle signing and binary transport; an ordinary Meshtastic text client alone is insufficient for non-custodial signing.
+
+#### Security and reliability
+
+- Keep private keys on the client. Never transmit seed phrases or private keys over radio.
+- Authenticate service catalogs and quotes using trusted provider or gateway keys; use application-layer authenticated encryption for sensitive messages.
+- Bind the approved quote to the request ID, service, arguments, recipient, amount, asset, network and expiry. Standard payment signatures do not necessarily bind the service arguments; enforce that binding separately at the application layer.
+- Enforce wallet spending limits, trusted recipients, authorization expiry and replay protection.
+- Persist request state and deduplicate retries. Use provider idempotency support where available; after an ambiguous failure, query payment and service status rather than automatically paying again.
+- Distinguish radio delivery, payment verification, settlement and service completion. A Meshtastic ACK is not proof of payment.
+- Use allowlisted HTTP endpoints, response size limits and duty-cycle-aware scheduling. Do not expose an unrestricted HTTP proxy over the mesh.
+
+#### Connectivity model
+
+The client does not need IP connectivity. The gateway needs access to the remote SaaS provider and its payment infrastructure, potentially through Starlink or another backhaul. Local services may run without internet, but fully disconnected operation cannot guarantee on-chain settlement. Queued authorizations must be checked for expiry before submission; expired authorizations require renewed approval.
+
+Bitcoin and Lightning remain separate payment integrations unless an explicitly supported x402 scheme provides them. The initial proposed MVP targets an x402 exact-payment stablecoin scheme on a supported network, followed by service discovery, additional schemes and autonomous agent payments.
 
 ### Connectivity and settlement
 
