@@ -22,6 +22,7 @@
 [Installation](#-installation) •
 [Usage](#-usage) •
 [x402 Design](#x402-over-meshtastic--protocol-design-proposed) •
+[Bitcoin Design](#bitcoin-over-meshtastic--transaction-protocol-design-proposed) •
 [Roadmap](#-roadmap)
 
 </div>
@@ -374,6 +375,110 @@ This is an illustrative client interface and price, not an implemented command o
 The client does not need IP connectivity. The gateway needs access to the remote SaaS provider and its payment infrastructure, potentially through Starlink or another backhaul. Local services may run without internet, but fully disconnected operation cannot guarantee on-chain settlement. Queued authorizations must be checked for expiry before submission; expired authorizations require renewed approval.
 
 Bitcoin and Lightning remain separate payment integrations unless an explicitly supported x402 scheme provides them. The initial proposed MVP targets an x402 exact-payment stablecoin scheme on a supported network, followed by service discovery, additional schemes and autonomous agent payments.
+
+### Bitcoin over Meshtastic — Transaction Protocol Design (Proposed)
+
+MeshLlama will act as a non-custodial Bitcoin transaction relay. A user without internet access can construct and sign a transaction locally, transmit its serialized bytes over Meshtastic, and receive broadcast and confirmation updates from a connected gateway.
+
+#### Architecture and transaction lifecycle
+
+```mermaid
+sequenceDiagram
+    participant W as Offline Bitcoin Wallet
+    participant M as Meshtastic Mesh
+    participant G as MeshLlama Gateway
+    participant B as Bitcoin Core
+    W->>M: Request UTXOs and fee estimate
+    M->>G: Relay query
+    G->>B: Query chain and mempool
+    B-->>G: UTXOs and fee data
+    G-->>M: Compact wallet data
+    M-->>W: UTXOs and fee estimate
+    Note over W: Verify outputs, fees and sign locally
+    W->>M: Signed raw transaction fragments
+    M->>G: Relay fragments
+    G->>B: testmempoolaccept / sendrawtransaction
+    B-->>G: Acceptance or rejection
+    G-->>M: Transaction ID and status
+    M-->>W: Broadcast receipt
+    Note over B: Transaction may be mined later
+    W->>M: Request confirmation status
+    M->>G: Status query
+    G->>B: Check transaction and active chain
+    B-->>G: Confirmation count
+    G-->>M: Status update
+    M-->>W: Confirmation count
+```
+
+1. The wallet obtains spendable UTXOs and fee estimates from its local cache or a gateway. Gateway-supplied data must be treated as untrusted unless independently verified.
+2. The wallet constructs the transaction, verifies recipient addresses, amounts, change and fees, and signs it locally. A PSBT may be used internally for hardware-wallet signing; only the finalized raw transaction needs to cross the radio network.
+3. MeshLlama fragments the signed transaction into compact binary packets, reassembles them at the gateway and checks integrity.
+4. The gateway validates the transaction against its Bitcoin Core node and broadcasts it using `sendrawtransaction` over a private RPC connection.
+5. The gateway returns the transaction ID and broadcast status. Subsequent queries report confirmations and possible chain reorganizations.
+
+#### Radio message types
+
+| Message | Purpose |
+| :--- | :--- |
+| `BTC_UTXO_QUERY` / `BTC_UTXO_RESULT` | Retrieve spendable outputs and previous-output data |
+| `BTC_FEE_QUERY` / `BTC_FEE_RESULT` | Obtain fee estimates in sat/vB |
+| `BTC_TX_SUBMIT` | Transfer finalized signed transaction bytes |
+| `BTC_TX_ACK` / `BTC_TX_NACK` | Acknowledge complete reassembly or request missing fragments |
+| `BTC_TX_STATUS` | Query transaction state by request ID or txid |
+| `BTC_TX_RECEIPT` | Return txid, state and confirmation count |
+| `BTC_ERROR` | Report validation, broadcast or connectivity errors |
+
+#### Compact binary transport
+
+Reuse the proposed MRSP frame with its 23-byte header and 180-byte application fragment target. Up to 157 bytes remain per fragment before authentication and additional metadata. Transmit raw transaction bytes rather than hexadecimal text, which doubles the data size.
+
+| Serialized transaction size | Minimum fragments (157-byte payload) |
+| :--- | ---: |
+| 200 bytes | 2 |
+| 250 bytes | 2 |
+| 500 bytes | 4 |
+| 1,000 bytes | 7 |
+
+These are theoretical lower bounds, excluding authentication tags, transaction manifests and retransmissions. Actual serialized size depends on input/output types and counts; serialized bytes are not the same as virtual bytes (vB) used for fee calculation.
+
+Use a transaction manifest containing the network identifier, total byte length and SHA-256 digest of the complete serialized transaction. Apply bounded reassembly, selective retransmission, authenticated envelopes, duplicate detection and duty-cycle-aware scheduling. Do not rely on radio delivery acknowledgements as proof of blockchain settlement.
+
+#### Transaction states
+
+| State | Meaning |
+| :--- | :--- |
+| `QUEUED` | Stored for later broadcast; not settled |
+| `RECEIVED` | Complete transaction received by gateway |
+| `BROADCAST` | Accepted by the gateway's Bitcoin node or already known; not confirmed |
+| `CONFIRMED` | Included in the active chain; report confirmation count |
+| `REJECTED` | Validation or mempool policy failure |
+| `UNKNOWN` | Current status cannot be established |
+
+Transactions may be evicted, replaced or reorganized. A broadcast receipt is not a payment guarantee. Merchants should choose their own confirmation policy and never interpret queued transactions as final payments.
+
+#### Connectivity, security and privacy
+
+- Private keys and seed phrases never leave the wallet. The gateway cannot change signed outputs without invalidating the signatures when standard SIGHASH_ALL or equivalent signing semantics are used.
+- Use authenticated gateway responses and encrypted application messages where permitted; shared mesh channel encryption alone does not establish gateway identity.
+- Deduplicate by request ID and transaction identity, and safely handle already-known transactions. Never automatically create a second payment when an acknowledgement is lost.
+- A gateway can censor, delay or misreport transactions; optional independent gateways and SPV proofs against a verified header chain can reduce trust. Merkle inclusion proofs alone do not prove an output is unspent.
+- Gateways may learn wallet addresses and associate them with radio identities. Minimize address queries and retained metadata.
+- When disconnected, store signed transactions in a bounded persistent queue and revalidate inputs and fees before broadcast. A queued transaction can become invalid if inputs are spent elsewhere.
+- Internet or bidirectional satellite backhaul (such as Starlink) can connect a gateway to Bitcoin peers. A receive-only satellite feed cannot broadcast transactions by itself.
+- If every gateway is disconnected, the mesh can transport signed transactions but cannot guarantee global double-spend prevention or settlement.
+
+#### Implementation milestones
+
+- [ ] Binary transaction transport and selective retransmission
+- [ ] Offline wallet integration and local signing
+- [ ] Bitcoin Core RPC adapter with protected credentials
+- [ ] UTXO and fee query support
+- [ ] Persistent transaction queue and idempotent broadcast
+- [ ] Authenticated receipts and confirmation tracking
+- [ ] Regtest and signet end-to-end testing before mainnet deployment
+- [ ] Optional independent gateway verification and SPV support
+
+Lightning remains a separate future integration requiring its own channel, liquidity and connectivity design. This protocol is proposed, not implemented or tested.
 
 ### Connectivity and settlement
 
