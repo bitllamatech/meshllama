@@ -1,7 +1,9 @@
 
 <div align="center">
 
-# 🦙 MeshLlama
+<img src="./logo.png" alt="MeshLlama Logo" width="180">
+
+# MeshLlama
 
 ### Intelligence beyond the internet.
 
