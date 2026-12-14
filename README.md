@@ -1,7 +1,7 @@
 
 <div align="center">
 
-<img src="./logo.png" alt="MeshLlama Logo" width="180">
+<img src="./logo.png" alt="MeshLlama Logo" width="90">
 
 # MeshLlama
 
